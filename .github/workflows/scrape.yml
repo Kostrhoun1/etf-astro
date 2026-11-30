@@ -190,10 +190,13 @@ jobs:
           # Header
           head -n 1 ISIN.csv > ISIN_split.csv
 
+          # 30. 11. 2026: dřív `tail -n +2 ISIN.csv | head -n "$HALF"` – head po N řádcích zavře rouru, tail dostane
+          # SIGPIPE a se `set -o pipefail` krok náhodně spadl („tail: error writing 'standard output': Broken pipe“) →
+          # půlka 1 ten den nestáhla nic (2 600 fondů). sed čte soubor sám, bez roury.
           if [ "${{ matrix.part }}" = "1" ]; then
-            tail -n +2 ISIN.csv | head -n "$HALF" >> ISIN_split.csv
+            sed -n "2,$((HALF + 1))p" ISIN.csv >> ISIN_split.csv
           else
-            tail -n +2 ISIN.csv | tail -n +"$((HALF + 1))" >> ISIN_split.csv
+            sed -n "$((HALF + 2)),\$p" ISIN.csv >> ISIN_split.csv
           fi
 
           PART_COUNT=$(tail -n +2 ISIN_split.csv | wc -l)
