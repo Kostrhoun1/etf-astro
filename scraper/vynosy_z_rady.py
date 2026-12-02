@@ -36,6 +36,14 @@ PORUCHY ŘADY U ZDROJE (22. 10. 2026, kontrolní kolo 7):
   za 1 m +22 208 %. Výnos období, které takový den obsahuje, = None.
 - PŘETEČENÍ SLOUPCE: |výnos| ≥ MAX_VYNOS_PCT se do DB nevejde (numeric(8,4)) a shodí upload CELÉ dávky 5 fondů
   (21.–22. 10. 2026 denně 25 fondů bez aktualizace, mj. BTCN, SPUT, SGLS) → None.
+
+SEZNAM VÝPLAT (2. 12. 2026): odpověď téhož volání nese i `features.DIVIDENDS` – výplaty, které zdroj u fondu vede
+(datum + částka v EUR na podíl). Řada „s dividendami“ obsahuje právě tyhle výplaty: zdroj je připisuje se zpožděním
+(dny až týdny po ex-dni; výplaty iShares s ex-dnem 19. 11. 2026 neměl ani 2. 12.) a do té doby jsou VŠECHNY výnosy
+za období nižší o celou výplatu (IQQY za rok o 0,4 p. b., pololetní dluhopisové fondy o 1,3–3,1 p. b.). Seznam se
+dřív zahazoval, takže web neměl jak poznat, že poslední výplata chybí. Teď ho `vynosy_a_vyplaty` vrací spolu
+s výnosy (posledních MESICU_VYPLAT měsíců) a scraper ho ukládá do etf_funds.dividend_history – ze STEJNÉ odpovědi
+jako výnosy, takže „seznam výplatu nemá“ = „výnosy ji nemají“. Žádné volání navíc.
 """
 
 import calendar
@@ -59,8 +67,11 @@ ZAOKROUHLENI = 0.005     # zdroj dává relativní změnu v % na 2 desetinná m�
 MAX_SKOK = 10.0          # jednodenní změna úrovně > ×10 nebo < ×0,1 = porucha řady u zdroje (ne trh)
 MAX_VYNOS_PCT = 9999.0   # sloupce výnosů numeric(8,4) pojmou |x| < 10 000 → větší = None (jinak spadne celá dávka)
 HODINA_KONECNOSTI_UTC = 5   # zdroj přepisuje bod D konečným ~04:00 UTC dne D+2 (+1 h rezerva), viz mez_konecnosti
+MESICU_VYPLAT = 26       # seznam výplat: kolik měsíců zpět se ukládá (roční výplata → 2–3 položky = skutečný rozestup)
+MAX_VYPLAT = 60          # pojistka velikosti (měsíční výplata za 26 měsíců = 26–27 položek; víc = nesmysl ze zdroje)
 
 Rada = List[Tuple[date, float]]   # (datum, úroveň; 1.0 = první bod okna)
+Vyplaty = List[Dict[str, object]]  # [{'date': 'YYYY-MM-DD', 'amount': částka v EUR na podíl nebo None}], vzestupně
 
 
 def mesice_zpet(d: date, mesicu: int) -> date:
@@ -78,12 +89,51 @@ def zacatek_obdobi(konec: date, obdobi: str) -> date:
     return mesice_zpet(konec, MESICU[obdobi])
 
 
+def vyplaty_z_odpovedi(odpoved: dict) -> List[Tuple[date, Optional[float]]]:
+    """Výplaty z odpovědi chart API (`features.DIVIDENDS`): [(den, částka v EUR na podíl nebo None)], vzestupně.
+
+    Položka bez čitelného data se zahodí; nečitelná / nekladná částka → None (den výplaty je i tak informace).
+    Dvě položky na tentýž den se sečtou."""
+    podle_dne: Dict[date, Optional[float]] = {}
+    polozky = ((odpoved or {}).get('features') or {}).get('DIVIDENDS') or []
+    for p in polozky if isinstance(polozky, list) else []:
+        if not isinstance(p, dict):
+            continue
+        try:
+            d = date.fromisoformat(str(p.get('date'))[:10])
+        except (TypeError, ValueError):
+            continue
+        try:
+            c = float((p.get('value') or {}).get('raw'))
+            c = c if c == c and 0 < c < float('inf') else None   # NaN / ∞ / ≤ 0 → None
+        except (TypeError, ValueError, AttributeError):
+            c = None
+        if d in podle_dne:
+            stara = podle_dne[d]
+            c = stara if c is None else c if stara is None else stara + c
+        podle_dne[d] = c
+    return sorted(podle_dne.items())
+
+
+def okno_vyplat(vyplaty: List[Tuple[date, Optional[float]]], dnes: date) -> Vyplaty:
+    """Výplaty za posledních MESICU_VYPLAT měsíců do `dnes` ve tvaru pro databázi (jsonb), vzestupně.
+
+    Den po `dnes` (ohlášená budoucí výplata) se NEukládá – do řady ještě započtená být nemůže a web by podle ní
+    čekal další výplatu o celý rozestup později."""
+    od = mesice_zpet(dnes, MESICU_VYPLAT)
+    v = [{'date': d.isoformat(), 'amount': (None if c is None else round(c, 6))} for d, c in vyplaty if od <= d <= dnes]
+    return v[-MAX_VYPLAT:]
+
+
 def stahni_radu(session: requests.Session, isin: str, od: date, do: date,
-                pokusu: int = 3, pauza_s: float = 20.0) -> Optional[Rada]:
+                pokusu: int = 3, pauza_s: float = 20.0, navic: Optional[dict] = None) -> Optional[Rada]:
     """Denní řada úrovní (1.0 = první bod) v EUR s dividendami za [od, do]. None = nepodařilo se / fond nemá data.
 
     Šetrně: jedno volání (~60 kB za 5 let), krátká náhodná pauza před voláním, retry s rostoucí pauzou při
-    chybě sítě / 429 / 5xx."""
+    chybě sítě / 429 / 5xx.
+
+    `navic` (slovník, volitelný): po ÚSPĚŠNÉ odpovědi do něj funkce uloží `navic['vyplaty']` = výplaty z téže
+    odpovědi (vyplaty_z_odpovedi). Klíč chybí = odpověď nepřišla → seznam výplat je NEZNÁMÝ (ne prázdný)."""
     url = API.format(isin=isin, od=od.isoformat(), do=do.isoformat())
     for pokus in range(pokusu):
         try:
@@ -94,8 +144,11 @@ def stahni_radu(session: requests.Session, isin: str, od: date, do: date,
             if r.status_code == 429 or r.status_code >= 500:
                 raise requests.exceptions.HTTPError(f"HTTP {r.status_code}")
             r.raise_for_status()
+            odpoved = r.json()
+            if navic is not None:
+                navic['vyplaty'] = vyplaty_z_odpovedi(odpoved)
             rada = []
-            for b in r.json().get('series') or []:
+            for b in odpoved.get('series') or []:
                 try:
                     v = float((b.get('value') or {}).get('raw'))
                     d = date.fromisoformat(str(b.get('date'))[:10])
@@ -230,7 +283,17 @@ def vynosy_k_datu(rada: Rada, konec: date) -> Dict[str, Optional[float]]:
 
 def vynosy_konecne(session: requests.Session, isin: str, dnes: Optional[date] = None,
                    ted: Optional[datetime] = None) -> Tuple[Optional[date], Dict[str, Optional[float]], str]:
-    """(returns_as_of, výnosy EUR v % podle období, poznámka do logu).
+    """(returns_as_of, výnosy EUR v % podle období, poznámka do logu) – vynosy_a_vyplaty bez seznamu výplat."""
+    return vynosy_a_vyplaty(session, isin, dnes, ted)[:3]
+
+
+def vynosy_a_vyplaty(session: requests.Session, isin: str, dnes: Optional[date] = None,
+                     ted: Optional[datetime] = None
+                     ) -> Tuple[Optional[date], Dict[str, Optional[float]], str, Optional[Vyplaty]]:
+    """(returns_as_of, výnosy EUR v % podle období, poznámka do logu, seznam výplat zdroje).
+
+    Seznam výplat = `features.DIVIDENDS` z TÉŽE odpovědi jako řada, ze které jsou výnosy (okno_vyplat).
+    None = odpověď nepřišla (seznam neznámý); [] = zdroj u fondu v okně žádnou výplatu nevede.
 
     `ted` = okamžik stažení s časovou zónou (výchozí teď v UTC); na hodině závisí, který bod je už konečný
     (mez_konecnosti). `dnes` bez hodiny → konzervativní mez (viz konec_konecny).
@@ -244,15 +307,18 @@ def vynosy_konecne(session: requests.Session, isin: str, dnes: Optional[date] = 
         ted = ted.astimezone(timezone.utc)
         dnes = ted.date()   # den v UTC (dřív date.today() = místní den; na runneru GitHubu je to totéž)
     prazdne: Dict[str, Optional[float]] = {o: None for o in OBDOBI}
-    rada = stahni_radu(session, isin, OD_POCATKU, dnes + timedelta(days=1))
+    navic: dict = {}
+    rada = stahni_radu(session, isin, OD_POCATKU, dnes + timedelta(days=1), navic=navic)
+    # Seznam výplat jen z odpovědi, která opravdu přišla (klíč v `navic`); jinak None = neznámý.
+    vyplaty = okno_vyplat(navic['vyplaty'], dnes) if isinstance(navic.get('vyplaty'), list) else None
     if not rada:
-        return None, prazdne, 'chart API nevrátilo řadu'
+        return None, prazdne, 'chart API nevrátilo řadu', vyplaty
     konec = konec_konecny(rada, dnes, ted)
     if konec is None:
-        return None, prazdne, f'řada má méně než 2 obchodní dny ({len(rada)} bodů)'
+        return None, prazdne, f'řada má méně než 2 obchodní dny ({len(rada)} bodů)', vyplaty
     if (dnes - konec).days > 31:
         # Fond u zdroje už měsíc nemá nové ceny (zrušený / pozastavený) – výnosy „k dnešku“ nepsat.
-        return None, prazdne, f'řada končí {rada[-1][0]} (víc než měsíc stará)'
+        return None, prazdne, f'řada končí {rada[-1][0]} (víc než měsíc stará)', vyplaty
     vysl: Dict[str, Optional[float]] = {}
     poznamky = []
     nulova = next((d for d, u in rada if u <= 0), None)   # nulová cena u zdroje → řada celé historie od ní −100 %
@@ -280,7 +346,7 @@ def vynosy_konecne(session: requests.Session, isin: str, dnes: Optional[date] = 
             poznamky.append(f'{o}: {v:.0f} % se nevejde do DB → None')
             v = None
         vysl[o] = None if v is None else round(v, 4)
-    return konec, vysl, '; '.join(poznamky)
+    return konec, vysl, '; '.join(poznamky), vyplaty
 
 
 if __name__ == '__main__':
@@ -289,4 +355,4 @@ if __name__ == '__main__':
     s = requests.Session()
     s.headers['User-Agent'] = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
     for isin in sys.argv[1:]:
-        print(isin, *vynosy_konecne(s, isin))
+        print(isin, *vynosy_a_vyplaty(s, isin))
