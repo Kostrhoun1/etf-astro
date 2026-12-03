@@ -42,7 +42,7 @@ from etf_rating import calculate_etf_rating
 from market_heatmap_generator import MarketHeatmapGenerator
 from scraper_currency_integration import CurrencyPerformanceIntegrator
 from performance_converter import KALENDARNI_ROKY, OBDOBI_ZA_OBDOBI
-from vynosy_z_rady import vynosy_konecne, MAX_VYNOS_PCT
+from vynosy_z_rady import vynosy_a_vyplaty, MAX_VYNOS_PCT
 
 # Potlačení warningů
 import warnings
@@ -216,6 +216,35 @@ PAKA_INDEX = re.compile(
 def index_je_pakovy(index_name) -> bool:
     """Index pákového/inverzního produktu (LevDAX® (2x), S&P 500 2x Leveraged Daily, ShortDAX x2…)."""
     return bool(PAKA_INDEX.search(index_name or ''))
+
+
+def vyplaty_pro_db(v):
+    """Seznam výplat do sloupce etf_funds.dividend_history (jsonb): seznam {'date', 'amount'} nebo None.
+
+    Bere seznam (čerstvý scrape) i JSON text (objekt obnovený z checkpointu – to_dict ukládá text). Cokoli jiného
+    nebo nečitelného → None (= „seznam neznámý“; web pak podle kalendáře výplat nic neskrývá ani netvrdí)."""
+    if isinstance(v, str):
+        try:
+            v = json.loads(v) if v.strip() else None
+        except ValueError:
+            return None
+    if not isinstance(v, list):
+        return None
+    out = []
+    for p in v:
+        if not isinstance(p, dict) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(p.get('date') or '')):
+            return None   # rozbitá položka = nedůvěryhodný seznam jako celek
+        c = p.get('amount')
+        if isinstance(c, bool) or not isinstance(c, (int, float)) or c != c or not (0 < c < 1e9):
+            c = None
+        out.append({'date': p['date'], 'amount': c})
+    return sorted(out, key=lambda x: x['date'])
+
+
+def vyplaty_jako_text(v):
+    """Seznam výplat jako JSON text pro to_dict (Excel, CSV, checkpoint); None zůstává None."""
+    v = vyplaty_pro_db(v)
+    return None if v is None else json.dumps(v, ensure_ascii=False, separators=(',', ':'))
 
 
 def checkpoint_neplatny(data, batch_isins=None, verze=None):
@@ -497,6 +526,10 @@ class ETFDataComplete:
         self.dividends_12m_numeric = None
         self.dividends_12m_currency = ""
         self.dividend_extraction_method = ""
+        # Seznam výplat, které zdroj u fondu vede (posledních ~26 měsíců): [{'date': 'YYYY-MM-DD', 'amount': EUR/podíl}].
+        # Ze STEJNÉ odpovědi chart API jako výnosy za období (vynosy_z_rady.vynosy_a_vyplaty) – web podle něj pozná,
+        # že zdroj ještě nezapočítal poslední výplatu distribuční třídy. None = neznámý (API selhalo), [] = žádná výplata.
+        self.dividend_history = None
         
         # DEGIRO info
         self.degiro_free = False
@@ -687,6 +720,8 @@ class ETFDataComplete:
             'dividends_12m_numeric': self.dividends_12m_numeric,
             'dividends_12m_currency': self.dividends_12m_currency,
             'dividend_extraction_method': self.dividend_extraction_method,
+            # JSON text (ne seznam): to_dict jde i do Excelu/CSV a do checkpointu; pro DB ho převádí vyplaty_pro_db.
+            'dividend_history': vyplaty_jako_text(self.dividend_history),
             
             'scraping_date': self.scraping_date,
             'scraping_status': self.scraping_status,
@@ -1184,7 +1219,8 @@ class CompleteProductionScraper:
         with_dividends = sum(1 for etf in etf_list if etf.current_dividend_yield)
         safe_log("info", f"OK: Batch {batch_id} dokončen: {successful}/{len(etf_list)} úspěšně, {with_exchanges} s exchange daty, {with_dividends} s dividend daty")
         safe_log("info", f"VÝNOSY z denní řady (celkem za běh): {self.stat_rada['ok']} ok, {self.stat_rada['chyba']} bez řady "
-                         f"(z toho {self.stat_rada['chyba_s_profilem']} fondů, u nichž profil výnosy měl → None)")
+                         f"(z toho {self.stat_rada['chyba_s_profilem']} fondů, u nichž profil výnosy měl → None); "
+                         f"seznam výplat zdroje u {self.stat_rada.get('vyplaty', 0)} fondů")
         
         return etf_list
     
@@ -2737,10 +2773,15 @@ class CompleteProductionScraper:
         Selže-li řada, výnosy za období = None (web ukáže „—“), ne tichá náhrada z HTML profilu."""
         profil = {o: getattr(etf, pole) for o, pole in self.POLE_OBDOBI.items()}
         try:
-            konec, vynosy, poznamka = vynosy_konecne(self.session, etf.isin)
+            konec, vynosy, poznamka, vyplaty = vynosy_a_vyplaty(self.session, etf.isin)
         except Exception as e:  # nikdy neshodit scrape fondu kvůli výnosům
-            konec, vynosy, poznamka = None, {o: None for o in self.POLE_OBDOBI}, f'výjimka: {e}'
+            konec, vynosy, poznamka, vyplaty = None, {o: None for o in self.POLE_OBDOBI}, f'výjimka: {e}', None
+        # Seznam výplat z téže odpovědi jako výnosy (None = neznámý). Nikdy se nedoplňuje starým seznamem z DB:
+        # patří k výnosům tohoto stažení.
+        etf.dividend_history = vyplaty
         self.stat_rada['ok' if konec else 'chyba'] += 1
+        if vyplaty is not None:
+            self.stat_rada['vyplaty'] = self.stat_rada.get('vyplaty', 0) + 1
         if konec is None:
             if any(v is not None for v in profil.values()):
                 self.stat_rada['chyba_s_profilem'] += 1
@@ -3812,6 +3853,9 @@ class CompleteProductionScraper:
             'dividends_12m': etf.dividends_12m,
             'dividends_12m_numeric': self.safe_numeric(etf.dividends_12m_numeric),
             'dividends_12m_currency': etf.dividends_12m_currency,
+            # Seznam výplat zdroje (jsonb; sloupec přidává migrace scraper/migrace/2026-12-02_dividend_history.sql).
+            # Dokud sloupec v DB není, _odeber_chybejici_sloupce ho z řádku vyřadí (jinak by spadl upsert celé dávky).
+            'dividend_history': vyplaty_pro_db(etf.dividend_history),
             
             # Metadata
             'scraping_date': etf.scraping_date,
@@ -4302,9 +4346,38 @@ class CompleteProductionScraper:
             self._roky_v_db = roky
         return self._roky_v_db
 
+    # Sloupce přidané migrací, která se pouští ručně (čeká na souhlas majitele). Jednou za běh se ověří dotazem;
+    # dokud sloupec v etf_funds není, z řádku se vyřadí – poslat ho by shodilo upsert CELÉ dávky 5 fondů (PGRST204).
+    # Scraper tak smí běžet před migrací i po ní; po migraci se sloupec začne posílat sám.
+    VOLITELNE_SLOUPCE = ('dividend_history',)
+
+    def _volitelne_sloupce_v_db(self) -> set:
+        if getattr(self, '_volitelne_v_db', None) is None:
+            jsou = set()
+            for sloupec in self.VOLITELNE_SLOUPCE:
+                try:
+                    self.supabase.table('etf_funds').select(sloupec).limit(1).execute()
+                    jsou.add(sloupec)
+                    safe_log("info", f"SLOUPCE: {sloupec} v etf_funds je – nahrává se")
+                except Exception as e:
+                    txt = str(e)
+                    if '42703' in txt or 'does not exist' in txt:
+                        safe_log("warning", f"SLOUPCE: {sloupec} v etf_funds zatím není (migrace neproběhla) – nenahrává se")
+                    else:
+                        safe_log("warning", f"SLOUPCE: nejde ověřit sloupec {sloupec} ({e}) – v tomto běhu se nenahrává")
+            self._volitelne_v_db = jsou
+        return self._volitelne_v_db
+
     def _odeber_chybejici_sloupce(self, row: Dict) -> Dict:
         """Vyřadí z řádku roky, jejichž sloupce v DB nejsou. Má-li takový rok hodnotu (zdroj ho už uvádí),
-        započte se do souhrnu – je čas přidat sloupce (jinak by výnos za ten rok na webu chyběl)."""
+        započte se do souhrnu – je čas přidat sloupce (jinak by výnos za ten rok na webu chyběl).
+        Stejně vyřadí VOLITELNE_SLOUPCE, které v DB ještě nejsou (počet do souhrnu `sloupce_bez_db`)."""
+        jsou = self._volitelne_sloupce_v_db()
+        for sloupec in self.VOLITELNE_SLOUPCE:
+            if sloupec not in jsou and sloupec in row:
+                if row.pop(sloupec) is not None:
+                    n = self.stat_nahrani.setdefault('sloupce_bez_db', {})
+                    n[sloupec] = n.get(sloupec, 0) + 1
         roky_db = self._roky_se_sloupci()
         for rok in KALENDARNI_ROKY:
             if rok in roky_db:
@@ -4367,6 +4440,7 @@ class CompleteProductionScraper:
                   'nenahrane': s['nenahrane'], 'bez_nazvu': s['bez_nazvu'], 'oriznuto': s['oriznuto'],
                   'prevod_kurzu_chybi': prevod['obdobi_bez_prevodu'], 'prevod_kurzu_fondy': prevod['fondy'][:100],
                   'roky_bez_sloupce': s.get('roky_bez_sloupce', {}), 'zachovane_roky': s.get('zachovane_roky', {}),
+                  'sloupce_bez_db': s.get('sloupce_bez_db', {}),
                   'chyba': chyba, 'cas_utc': datetime.utcnow().isoformat(timespec='seconds')}
         print(f"SOUHRN PŘEVODU DO Kč/USD: {prevod['obdobi_bez_prevodu']} období s výnosem v EUR bez převodu "
               f"(chybí kurz) u {len(prevod['fondy'])} fondů"
@@ -4374,6 +4448,8 @@ class CompleteProductionScraper:
                  if prevod['fondy'] else ''), flush=True)
         if souhrn['roky_bez_sloupce']:
             print(f"SOUHRN ROKŮ: zdroj uvádí roky bez sloupce v DB (nenahráno): {souhrn['roky_bez_sloupce']}", flush=True)
+        if souhrn['sloupce_bez_db']:
+            print(f"SOUHRN SLOUPCŮ: v etf_funds chybí sloupec (migrace neproběhla), hodnoty nenahrány: {souhrn['sloupce_bez_db']}", flush=True)
         try:
             with open(self.NAHRANI_SOUHRN, 'w', encoding='utf-8') as f:
                 json.dump(souhrn, f, ensure_ascii=False, indent=1)
@@ -4387,6 +4463,7 @@ class CompleteProductionScraper:
                             f", hodnot mimo rozsah sloupce → None: {len(s['oriznuto'])}"
                             f", období bez převodu do Kč/USD (chybí kurz): **{prevod['obdobi_bez_prevodu']}**"
                             + (f", roky bez sloupce v DB: {souhrn['roky_bez_sloupce']}" if souhrn['roky_bez_sloupce'] else '')
+                            + (f", sloupce bez migrace: {souhrn['sloupce_bez_db']}" if souhrn['sloupce_bez_db'] else '')
                             + (f", chyba: {chyba}" if chyba else '') + "\n\n")
                     for x in s['nenahrane'][:50]:
                         f.write(f"- `{x['isin']}`: {x['chyba'][:200]}\n")

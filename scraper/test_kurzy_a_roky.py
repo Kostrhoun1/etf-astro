@@ -285,9 +285,9 @@ class SloupceNovychLet(unittest.TestCase):
         self.assertFalse(any(k.startswith(('return_2026', 'return_2027')) for k in r))
         self.assertEqual(r['return_2025'], 1.0)
         self.assertEqual(self.s.stat_nahrani['roky_bez_sloupce'], {'2026': 1})   # 2027 bez hodnoty se nepočítá
-        self.assertEqual(self.dotaz.call_count, 2)
+        self.assertEqual(self.dotaz.call_count, 3)   # 2026, 2027 + volitelný sloupec dividend_history (2. 12. 2026)
         self.s._odeber_chybejici_sloupce(self.radek())                           # ověření jednou za běh
-        self.assertEqual(self.dotaz.call_count, 2)
+        self.assertEqual(self.dotaz.call_count, 3)
 
     def test_se_sloupci_v_db_se_nove_roky_posilaji(self):
         self.dotaz.return_value = mock.Mock(data=[])
