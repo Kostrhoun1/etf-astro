@@ -329,6 +329,62 @@ jobs:
           SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: python scraper/doplnit_czk.py --zapsat
 
+  doplnkove_fondy:
+    name: Doplňkové fondy mimo justETF (CZK zajištěné, emitent)
+    # 4. 12. 2026: korunově zajištěné třídy BlueSphere (HANetf) justETF neuvádí → hlavní scraper je nikdy nestáhne.
+    # scraper/doplnkove_fondy.py bere TER a velikost třídy od emitenta (+ kurz ČNB, kontrola ECB) a upsertuje 4 řádky.
+    # Neověřitelné hodnoty = None, NAV starší 5 dní = fond se nezapíše (čerstvost hlídá check-fund-data v etf-nextjs-ssr).
+    # Běží po scrapu (ať je scraping_date doplňkových fondů ze stejného rána), nezávisle na jeho výsledku
+    # (a po doplneni_czk, ať oba joby nepíšou výnosy v Kč najednou).
+    needs: [hlidac, scrape, doplneni_czk]
+    if: ${{ always() && needs.hlidac.outputs.spustit == 'true' && github.event.inputs.backtest_only != 'true' }}
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ./scraper
+    env:
+      VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip requests openpyxl
+
+      - name: Use refreshed ISIN.csv (fond, který justETF začne uvádět, se přeskočí)
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: isin-csv
+          path: ${{ github.workspace }}/scraper
+
+      - name: Stáhnout a zapsat doplňkové fondy
+        run: python doplnkove_fondy.py --write --out doplnkove_fondy_radky.json
+
+      # 4. 12. 2026: výnosy z denní historie NAV emitenta (Kč; EUR/USD kurzy ČNB). Musí běžet AŽ po doplnkove_fondy.py,
+      # který výnosové sloupce posílá jako None. Fond, jehož výnos z NAV nesedí s kotvou (velký fond na blízký trh,
+      # Yahoo), se nezapíše → web ukáže „—“ (krok zčervená, ostatní fondy se zapíší).
+      - name: Výnosy doplňkových fondů z NAV emitenta
+        run: python doplnkove_vynosy.py --write
+
+      - name: Upload řádků (kontrola)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: doplnkove-fondy-${{ github.run_id }}
+          path: scraper/doplnkove_fondy_radky.json
+          retention-days: 7
+          if-no-files-found: ignore
+
   backtest:
     name: Backtest data (Yahoo Finance)
     # !! ODSTAVENO 2026-07-15 PO INCIDENTU – NEZAPÍNAT bez opravy skriptu !!

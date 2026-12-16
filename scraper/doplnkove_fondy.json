@@ -1,0 +1,103 @@
+{
+  "_popis": "Doplňkové fondy, které justETF neuvádí (profil přesměruje na hledání), a proto je hlavní scraper (final_scraper.py + ISIN.csv) nikdy nestáhne. Plní je scraper/doplnkove_fondy.py přímo od emitenta. Statická pole níže jsou ověřená ručně (zdroje v 'overeni'); denně se stahuje jen TER, velikost třídy a datum. Fond, který se objeví v ISIN.csv (justETF ho začal uvádět), skript přeskočí – zdrojem je pak hlavní scraper.",
+  "_overeno": "2026-12-04",
+  "fondy": [
+    {
+      "isin": "IE000AZ0ORF1",
+      "stranka": "https://hanetf.com/fund/bsuc-bluesphere-us-equity-czk-hedged-etf/",
+      "nav_xlsx": "https://hanetf.com/wp-content/assets/upload/NAV_history-BSUC-IE000AZ0ORF1-all-all.xlsx",
+      "mena_tridy": "CZK",
+      "ter_max": 0.40,
+      "staticke": {
+        "name": "BlueSphere US Equity UCITS ETF CZK Hedged Acc",
+        "fund_provider": "HANetf",
+        "index_name": "Solactive GBS United States 500",
+        "investment_focus": "Equity, United States",
+        "category": "Akcie",
+        "region": "Severní Amerika",
+        "fund_currency": "CZK",
+        "fund_domicile": "Ireland",
+        "replication": "Physical",
+        "distribution_policy": "Accumulating",
+        "inception_date": "24 June 2026"
+      },
+      "burzy": [
+        {"name": "Euronext Amsterdam", "currency": "CZK", "ticker": "BSUC", "bloomberg": "BSUC NA", "reuters": "BSUC.AS"}
+      ],
+      "overeni": "HANetf stránka + NAV xlsx + dodatek prospektu 5. 6. 2026 + EMT 2. 11. 2026; Euronext (název, CZK, index US500N, fyzická, listing 25. 6. 2026); Trackinsight (TER 0,4 %, vznik 24. 6. 2026, akumulační); investing.com (vznik 24. 6. 2026, kurz 208,80 vs NAV 209,11)"
+    },
+    {
+      "isin": "IE000YC7FPB6",
+      "stranka": "https://hanetf.com/fund/bswc-bluesphere-world-equity-czk-hedged-etf/",
+      "nav_xlsx": "https://hanetf.com/wp-content/assets/upload/NAV_history-BSWC-IE000YC7FPB6-all-all.xlsx",
+      "mena_tridy": "CZK",
+      "ter_max": 0.40,
+      "staticke": {
+        "name": "BlueSphere World Equity UCITS ETF CZK Hedged Acc",
+        "fund_provider": "HANetf",
+        "index_name": "Solactive GBS Developed Markets Large & Mid Cap",
+        "investment_focus": "Equity, World",
+        "category": "Akcie",
+        "region": "Celosvětově",
+        "fund_currency": "CZK",
+        "fund_domicile": "Ireland",
+        "replication": "Physical",
+        "distribution_policy": "Accumulating",
+        "inception_date": "15 April 2026"
+      },
+      "burzy": [
+        {"name": "Euronext Amsterdam", "currency": "CZK", "ticker": "BSWC", "bloomberg": "BSWC NA", "reuters": "BSWC.AS"},
+        {"name": "Prague Stock Exchange", "currency": "CZK", "ticker": "BSWC", "bloomberg": null, "reuters": null}
+      ],
+      "overeni": "HANetf stránka + NAV xlsx + dodatek prospektu 13. 5. 2026 + EMT (TER 0,40 + transakční náklady 0,08 = 0,48 % celkem, sedí na Seznam Zprávy 16. 4. 2026 a TipRanks 0,48 %); Euronext (název, CZK, index SDMLMCUN, fyzická, listing 16. 4. 2026); PSE (BLSP WORLD ETF CZK, Free Market/MTF, CZK, 1. obchodní den 16. 4. 2026); investing.com (vznik 15. 4. 2026). Trackinsight uvádí TER 0,65 % – v rozporu s dodatkem prospektu (strop 0,40 %), považováno za chybu Trackinsightu."
+    },
+    {
+      "isin": "IE000K5XQD29",
+      "stranka": "https://hanetf.com/fund/beec-bluesphere-european-equity-czk-hedged-etf/",
+      "nav_xlsx": "https://hanetf.com/wp-content/assets/upload/NAV_history-BEEC-IE000K5XQD29-all-all.xlsx",
+      "mena_tridy": "CZK",
+      "ter_max": 0.40,
+      "staticke": {
+        "name": "BlueSphere European Equity UCITS ETF CZK Hedged Acc",
+        "fund_provider": "HANetf",
+        "index_name": "Solactive GBS Developed Markets Europe Large & Mid Cap",
+        "investment_focus": "Equity, Europe",
+        "category": "Akcie",
+        "region": "Evropa",
+        "fund_currency": "CZK",
+        "fund_domicile": "Ireland",
+        "replication": "Physical",
+        "distribution_policy": "Accumulating",
+        "inception_date": "24 June 2026"
+      },
+      "burzy": [
+        {"name": "Euronext Amsterdam", "currency": "CZK", "ticker": "BEEC", "bloomberg": "BEEC NA", "reuters": "BEEC.AS"}
+      ],
+      "overeni": "HANetf stránka + NAV xlsx + dodatek prospektu 5. 6. 2026 + EMT; Euronext (název, CZK, index SEULMCEN, fyzická, listing 25. 6. 2026); Trackinsight (TER 0,4 %, vznik 24. 6. 2026); investing.com (vznik 24. 6. 2026, kurz 249,70 vs NAV 249,61)"
+    },
+    {
+      "isin": "IE000W1W8IY2",
+      "stranka": "https://hanetf.com/fund/bstc-bluesphere-us-technology-czk-hedged-etf/",
+      "nav_xlsx": "https://hanetf.com/wp-content/assets/upload/NAV_history-BSTC-IE000W1W8IY2-all-all.xlsx",
+      "mena_tridy": "CZK",
+      "ter_max": 0.50,
+      "staticke": {
+        "name": "BlueSphere US Technology UCITS ETF CZK Hedged Acc",
+        "fund_provider": "HANetf",
+        "index_name": "Solactive United States Technology 100 Capped C1",
+        "investment_focus": "Equity, United States",
+        "category": "Akcie",
+        "region": "Severní Amerika",
+        "fund_currency": "CZK",
+        "fund_domicile": "Ireland",
+        "replication": "Physical",
+        "distribution_policy": "Accumulating",
+        "inception_date": "24 June 2026"
+      },
+      "burzy": [
+        {"name": "Euronext Amsterdam", "currency": "CZK", "ticker": "BSTC", "bloomberg": "BSTC NA", "reuters": "BSTC.AS"}
+      ],
+      "overeni": "HANetf stránka + NAV xlsx + dodatek prospektu 5. 6. 2026 + EMT; Euronext (název, CZK, index UST100KN, fyzická, listing 25. 6. 2026); Trackinsight (TER 0,5 %, akumulační); investing.com (vznik 24. 6. 2026, kurz 194,22 vs NAV 194,00)"
+    }
+  ]
+}
